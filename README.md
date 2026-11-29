@@ -14,38 +14,53 @@
 
 ---
 
-An MCP server that lets AI agents connect to remote hosts over SSH. Run commands, manage files, control services and containers, and monitor server health — all through a persistent connection.
+An MCP server that lets AI agents connect to remote hosts over SSH. Run commands, manage files, control services and containers, and monitor server health through a persistent connection.
 
-## Why
+## Features
 
-- **Persistent sessions** — connect once, run many commands without reconnecting
-- **State preservation** — shell environment and working directory persist between calls
-- **Policy enforcement** — commands classified by risk; destructive operations require confirmation
-- **Audit logging** — all operations logged to stderr as JSON
+- Persistent sessions: connect once, run many commands without reconnecting
+- State preservation: shell environment and working directory persist between calls
+- Policy enforcement: commands are classified by risk, destructive operations require confirmation
+- Audit logging: operations logged to stderr as JSON
 
 ## Installation
 
-Requires [Node.js](https://nodejs.org) 18+ and [Bun](https://bun.sh) for building.
+### npm (recommended)
 
-```bash
+```sh
+npx ssh-mcp-server
+```
+
+Or install globally:
+
+```sh
+npm install -g ssh-mcp-server
+ssh-mcp-server
+```
+
+### From source
+
+Requires [Bun](https://bun.sh) for building.
+
+```sh
 git clone https://github.com/k6w/ssh-mcp-server.git
 cd ssh-mcp-server
 bun install
 bun run build
-```
-
-Verify:
-
-```bash
 node dist/index.js
-# [ssh-mcp-server] started on stdio
 ```
 
 ## Configuration
 
 ### Claude Code
 
-```bash
+```sh
+claude mcp add ssh -- npx ssh-mcp-server
+```
+
+Or with a local build:
+
+```sh
 claude mcp add ssh -- node /path/to/ssh-mcp-server/dist/index.js
 ```
 
@@ -55,8 +70,8 @@ claude mcp add ssh -- node /path/to/ssh-mcp-server/dist/index.js
 {
   "mcpServers": {
     "ssh": {
-      "command": "node",
-      "args": ["/path/to/ssh-mcp-server/dist/index.js"]
+      "command": "npx",
+      "args": ["ssh-mcp-server"]
     }
   }
 }
@@ -64,14 +79,14 @@ claude mcp add ssh -- node /path/to/ssh-mcp-server/dist/index.js
 
 ### SSH agent
 
-Without password or key, the server uses your SSH agent (`SSH_AUTH_SOCK` or Pageant on Windows). Pass the socket explicitly if your client uses a minimal environment:
+Without a password or key, the server uses your SSH agent (`SSH_AUTH_SOCK` or Pageant on Windows). Pass the socket explicitly if needed:
 
 ```json
 {
   "mcpServers": {
     "ssh": {
-      "command": "node",
-      "args": ["/path/to/ssh-mcp-server/dist/index.js"],
+      "command": "npx",
+      "args": ["ssh-mcp-server"],
       "env": { "SSH_AUTH_SOCK": "/path/to/agent.sock" }
     }
   }
@@ -83,26 +98,26 @@ Without password or key, the server uses your SSH agent (`SSH_AUTH_SOCK` or Page
 ```mermaid
 flowchart LR
     subgraph Client
-        A[MCP Client<br/>Claude Code, etc.]
+        A[MCP Client]
     end
 
     subgraph Server[ssh-mcp-server]
         direction TB
-        T[32 MCP Tools]
-        T --> P[policy.ts<br/>risk classification]
-        T --> AU[audit.ts<br/>JSON logging]
-        T --> V[validation.ts<br/>input checks]
-        T --> SM[session-manager.ts<br/>ssh2 connections]
-        SM --> SS[shell-session.ts<br/>PTY shells]
-        SM --> JM[job-manager.ts<br/>background jobs]
-        SM --> SF[sftp-manager.ts<br/>file operations]
+        T[Tools]
+        T --> P[policy.ts]
+        T --> AU[audit.ts]
+        T --> V[validation.ts]
+        T --> SM[session-manager.ts]
+        SM --> SS[shell-session.ts]
+        SM --> JM[job-manager.ts]
+        SM --> SF[sftp-manager.ts]
     end
 
     subgraph Remote
         H[Remote Hosts]
     end
 
-    A <-->|stdio / JSON-RPC| T
+    A <-->|stdio| T
     SM <-->|SSH| H
 ```
 
@@ -143,7 +158,7 @@ flowchart LR
 | Tool | Description |
 |------|-------------|
 | `ssh_file_read` | Read file contents |
-| `ssh_file_write` | Write file (auto-backup) |
+| `ssh_file_write` | Write file with auto-backup |
 | `ssh_file_list` | List directory |
 | `ssh_file_stat` | Get file metadata |
 | `ssh_file_delete` | Delete file |
@@ -179,7 +194,7 @@ flowchart LR
 
 ## Security
 
-### Risk Tiers
+### Risk tiers
 
 Commands are classified before execution:
 
@@ -190,7 +205,7 @@ Commands are classified before execution:
 | `dangerous` | Requires `allowDangerous: true` | `rm -rf`, `kill -9`, `docker stop` |
 | `blocked` | Always refused | `shutdown`, `reboot`, `rm -rf /`, `mkfs` |
 
-### Coverage
+### Policy coverage
 
 | Tools | Policy | Audit |
 |-------|--------|-------|
@@ -199,20 +214,21 @@ Commands are classified before execution:
 | `ssh_exec`, `ssh_shell_*`, `ssh_job_*` | No | No |
 | `ssh_file_*` | No | No |
 
+> [!NOTE]
 > `ssh_exec` and shell tools pass commands directly. Use a restricted account.
 
-### Audit Format
+### Audit format
 
 ```json
-{"timestamp":"2026-11-29T10:00:00.000Z","sessionId":"...","command":"systemctl restart nginx","tier":"mutating","allowed":true,"exitCode":0,"durationMs":412}
+{"timestamp":"...","sessionId":"...","command":"systemctl restart nginx","tier":"mutating","allowed":true,"exitCode":0,"durationMs":412}
 ```
 
 ### Limitations
 
-- **No host key verification** — accepts any server key
-- **Credentials in memory** — passwords/keys kept for session lifetime
-- **Timeouts don't cancel remote commands** — use jobs for long work
-- **Sessions lost on restart** — not persistent
+- No host key verification: accepts any server key
+- Credentials in memory: passwords/keys kept for session lifetime
+- Timeouts do not cancel remote commands: use jobs for long work
+- Sessions lost on restart
 
 ### Recommendations
 
@@ -224,7 +240,7 @@ Commands are classified before execution:
 
 ## Development
 
-```bash
+```sh
 bun install          # install dependencies
 bun run build        # bundle to dist/index.js
 bun run typecheck    # type-check with tsc
