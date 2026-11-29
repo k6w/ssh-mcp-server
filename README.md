@@ -4,9 +4,9 @@
 
 **SSH access for AI agents through the Model Context Protocol**
 
-[![npm](https://img.shields.io/npm/v/ssh-mcp-server?style=flat-square)](https://www.npmjs.com/package/ssh-mcp-server)
+[![npm](https://img.shields.io/npm/v/@regele/ssh-mcp-server?style=flat-square)](https://www.npmjs.com/package/@regele/ssh-mcp-server)
 [![license](https://img.shields.io/github/license/k6w/ssh-mcp-server?style=flat-square)](LICENSE)
-[![node](https://img.shields.io/node/v/ssh-mcp-server?style=flat-square)](package.json)
+[![node](https://img.shields.io/node/v/@regele/ssh-mcp-server?style=flat-square)](package.json)
 
 [Installation](#installation) · [Configuration](#configuration) · [Tools](#tools) · [Security](#security)
 
@@ -28,13 +28,13 @@ An MCP server that lets AI agents connect to remote hosts over SSH. Run commands
 ### npm (recommended)
 
 ```sh
-npx ssh-mcp-server
+npx @regele/ssh-mcp-server
 ```
 
 Or install globally:
 
 ```sh
-npm install -g ssh-mcp-server
+npm install -g @regele/ssh-mcp-server
 ssh-mcp-server
 ```
 
@@ -55,7 +55,7 @@ node dist/index.js
 ### Claude Code
 
 ```sh
-claude mcp add ssh -- npx ssh-mcp-server
+claude mcp add ssh -- npx @regele/ssh-mcp-server
 ```
 
 Or with a local build:
@@ -71,7 +71,7 @@ claude mcp add ssh -- node /path/to/ssh-mcp-server/dist/index.js
   "mcpServers": {
     "ssh": {
       "command": "npx",
-      "args": ["ssh-mcp-server"]
+      "args": ["@regele/ssh-mcp-server"]
     }
   }
 }
@@ -86,7 +86,7 @@ Without a password or key, the server uses your SSH agent (`SSH_AUTH_SOCK` or Pa
   "mcpServers": {
     "ssh": {
       "command": "npx",
-      "args": ["ssh-mcp-server"],
+      "args": ["@regele/ssh-mcp-server"],
       "env": { "SSH_AUTH_SOCK": "/path/to/agent.sock" }
     }
   }

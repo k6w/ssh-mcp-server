@@ -1,5 +1,5 @@
 {
-  "name": "ssh-mcp-server",
+  "name": "@regele/ssh-mcp-server",
   "version": "0.1.0",
   "description": "MCP server for SSH session management",
   "type": "module",
