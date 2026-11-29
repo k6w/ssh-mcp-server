@@ -1,0 +1,48 @@
+{
+  "name": "ssh-mcp-server",
+  "version": "0.1.0",
+  "description": "MCP server for SSH session management",
+  "type": "module",
+  "main": "dist/index.js",
+  "bin": {
+    "ssh-mcp-server": "dist/index.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "bun build src/index.ts --outdir dist --target node",
+    "start": "bun dist/index.js",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.0.0",
+    "ssh2": "^1.15.0",
+    "zod": "^3.23.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/ssh2": "^1.15.0",
+    "tsup": "^8.0.0",
+    "typescript": "^5.6.0"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/OWNER/ssh-mcp-server.git"
+  },
+  "keywords": [
+    "mcp",
+    "ssh",
+    "ai",
+    "claude",
+    "model-context-protocol",
+    "remote",
+    "server",
+    "automation"
+  ],
+  "author": "",
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}
