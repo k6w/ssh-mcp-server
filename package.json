@@ -29,7 +29,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/OWNER/ssh-mcp-server.git"
+    "url": "git+https://github.com/k6w/ssh-mcp-server.git"
   },
   "keywords": [
     "mcp",
