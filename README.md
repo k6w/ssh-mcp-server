@@ -2,134 +2,85 @@
 
 # ssh-mcp-server
 
-**SSH access for AI agents through the Model Context Protocol**
+**Manage SSH hosts from your MCP client using local connection profiles.**
 
-[![npm](https://img.shields.io/npm/v/@regele/ssh-mcp-server?style=flat-square)](https://www.npmjs.com/package/@regele/ssh-mcp-server)
-[![license](https://img.shields.io/github/license/k6w/ssh-mcp-server?style=flat-square)](LICENSE)
-[![node](https://img.shields.io/node/v/@regele/ssh-mcp-server?style=flat-square)](package.json)
+[![CI](https://github.com/k6w/ssh-mcp-server/actions/workflows/ci.yml/badge.svg)](https://github.com/k6w/ssh-mcp-server/actions/workflows/ci.yml)
+[![npm](https://img.shields.io/npm/v/@regele/ssh-mcp-server?label=npm)](https://www.npmjs.com/package/@regele/ssh-mcp-server)
+[![License](https://img.shields.io/github/license/k6w/ssh-mcp-server)](LICENSE)
 
-[Installation](#installation) · [Configuration](#configuration) · [Tools](#tools) · [Security](#security)
+[Quick start](#quick-start) &nbsp;·&nbsp; [Authentication](#authentication) &nbsp;·&nbsp; [Tools](#tools) &nbsp;·&nbsp; [Development](#development)
 
 </div>
 
----
+Run commands, open interactive shells, transfer files, and manage systemd services or Docker containers over a persistent SSH connection. The MCP client supplies a profile name. The server verifies the host key and authenticates using a local SSH agent or key file.
 
-An MCP server that lets AI agents connect to remote hosts over SSH. Run commands, manage files, control services and containers, and monitor server health through a persistent connection.
+## Quick start
 
-## Features
+### 1. Build the server
 
-- Persistent sessions: connect once, run many commands without reconnecting
-- State preservation: shell environment and working directory persist between calls
-- Policy enforcement: commands are classified by risk, destructive operations require confirmation
-- Audit logging: operations logged to stderr as JSON
-
-## Installation
-
-### npm (recommended)
-
-```sh
-npx @regele/ssh-mcp-server
-```
-
-Or install globally:
-
-```sh
-npm install -g @regele/ssh-mcp-server
-ssh-mcp-server
-```
-
-### From source
-
-Requires [Bun](https://bun.sh) for building.
+Use Node.js 22 and [Bun](https://bun.sh). The profile setup below applies to this source build.
 
 ```sh
 git clone https://github.com/k6w/ssh-mcp-server.git
 cd ssh-mcp-server
-bun install
+bun install --frozen-lockfile
 bun run build
-node dist/index.js
 ```
 
-## Configuration
+The published package is available as [`@regele/ssh-mcp-server`](https://www.npmjs.com/package/@regele/ssh-mcp-server).
 
-### Claude Code
+### 2. Configure a host
 
-```sh
-claude mcp add ssh -- npx @regele/ssh-mcp-server
+On the computer running the MCP server, create `~/.ssh/mcp-profiles.json`.
+
+```json
+{
+  "staging": {
+    "host": "staging.example.com",
+    "username": "deploy",
+    "hostKeyFingerprint": "SHA256:<verified-host-key-fingerprint>"
+  }
+}
 ```
 
-Or with a local build:
+Replace the example host, username, and fingerprint with your own values. Get the server's fingerprint through a trusted channel. For example, an administrator can run `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub -E sha256` on the server. Use the fingerprint of the host key negotiated by your server. SSH defaults to port 22. Set `port` in the profile when needed.
 
-```sh
-claude mcp add ssh -- node /path/to/ssh-mcp-server/dist/index.js
-```
+### 3. Add it to your MCP client
 
-### MCP config file
+Use the absolute path to the built file.
 
 ```json
 {
   "mcpServers": {
     "ssh": {
-      "command": "npx",
-      "args": ["@regele/ssh-mcp-server"]
+      "command": "node",
+      "args": ["/absolute/path/to/ssh-mcp-server/dist/index.js"]
     }
   }
 }
 ```
 
-### SSH agent
+For Claude Code, run `claude mcp add ssh -- node /absolute/path/to/ssh-mcp-server/dist/index.js`. Set `SSH_MCP_PROFILES` in the MCP server environment to use a different profile file.
 
-Without a password or key, the server uses your SSH agent (`SSH_AUTH_SOCK` or Pageant on Windows). Pass the socket explicitly if needed:
+Call `ssh_connect` with `{"profile":"staging"}` and use the returned `sessionId` for operations such as `ssh_server_status`. Existing callers using inline connection arguments need to pass a profile name.
 
-```json
-{
-  "mcpServers": {
-    "ssh": {
-      "command": "npx",
-      "args": ["@regele/ssh-mcp-server"],
-      "env": { "SSH_AUTH_SOCK": "/path/to/agent.sock" }
-    }
-  }
-}
-```
+## Authentication
 
-## Architecture
+| Method | Configuration |
+| --- | --- |
+| SSH agent | Load your key into the agent before connecting. The MCP server uses `SSH_AUTH_SOCK` when set. On Windows, it defaults to the OpenSSH agent. Set `SSH_AUTH_SOCK=pageant` for Pageant. |
+| Local key file | Add `identityFile` to the profile. Relative paths resolve from the profile file's directory. |
+| Encrypted key file | Add `identityFile` and `passphraseEnv`, which names an environment variable supplied directly to the MCP server process. |
 
-```mermaid
-flowchart LR
-    subgraph Client
-        A[MCP Client]
-    end
-
-    subgraph Server[ssh-mcp-server]
-        direction TB
-        T[Tools]
-        T --> P[policy.ts]
-        T --> AU[audit.ts]
-        T --> V[validation.ts]
-        T --> SM[session-manager.ts]
-        SM --> SS[shell-session.ts]
-        SM --> JM[job-manager.ts]
-        SM --> SF[sftp-manager.ts]
-    end
-
-    subgraph Remote
-        H[Remote Hosts]
-    end
-
-    A <-->|stdio| T
-    SM <-->|SSH| H
-```
+A mismatched host key stops the connection before authentication. Verify host-key rotations before changing the profile. Keep private keys and passphrases in the local authentication setup.
 
 ## Tools
-
-32 tools across 7 categories.
 
 ### Connection
 
 | Tool | Description |
 |------|-------------|
-| `ssh_connect` | Open session with password, key, or agent auth |
+| `ssh_connect` | Open a session using a configured SSH profile |
 | `ssh_disconnect` | Close session |
 | `ssh_list_sessions` | List active sessions |
 
@@ -137,20 +88,20 @@ flowchart LR
 
 | Tool | Description |
 |------|-------------|
-| `ssh_exec` | Run command, return stdout/stderr/exitCode |
+| `ssh_exec` | Run a command with a deadline and return output, exit code, and truncation status |
 | `ssh_shell_start` | Open interactive PTY shell |
 | `ssh_shell_send` | Send input to shell |
 | `ssh_shell_read` | Read shell output |
 | `ssh_shell_close` | Close shell |
 
-### Background Jobs
+### Background jobs
 
 | Tool | Description |
 |------|-------------|
 | `ssh_job_start` | Start long-running command |
 | `ssh_job_status` | Check job state |
 | `ssh_job_output` | Read job output |
-| `ssh_job_kill` | Kill running job |
+| `ssh_job_kill` | Request termination and check job status for confirmation |
 | `ssh_job_list` | List jobs |
 
 ### Files (SFTP)
@@ -158,10 +109,10 @@ flowchart LR
 | Tool | Description |
 |------|-------------|
 | `ssh_file_read` | Read file contents |
-| `ssh_file_write` | Write file with auto-backup |
+| `ssh_file_write` | Stage a write and back up the original by default |
 | `ssh_file_list` | List directory |
 | `ssh_file_stat` | Get file metadata |
-| `ssh_file_delete` | Delete file |
+| `ssh_file_delete` | Delete file (requires `allowDangerous`) |
 | `ssh_mkdir` | Create directory |
 
 ### Status
@@ -174,7 +125,7 @@ flowchart LR
 
 | Tool | Risk | Description |
 |------|------|-------------|
-| `ssh_service_status` | safe | Show unit state |
+| `ssh_service_status` | safe | Distinguish inactive, missing, and unavailable units |
 | `ssh_service_start` | mutating | Start unit |
 | `ssh_service_restart` | mutating | Restart with verification |
 | `ssh_service_stop` | dangerous | Stop unit (requires `allowDangerous`) |
@@ -192,60 +143,28 @@ flowchart LR
 | `ssh_docker_compose_up` | mutating | Start compose stack |
 | `ssh_docker_compose_down` | dangerous | Stop compose stack (requires `allowDangerous`) |
 
-## Security
+## Security and behavior
 
-### Risk tiers
+Use a dedicated SSH account with only the permissions the MCP tools need. The command policy classifies shell text, and the remote account's permissions determine what its commands and SFTP operations can access.
 
-Commands are classified before execution:
-
-| Tier | Behavior | Examples |
-|------|----------|----------|
-| `safe` | Runs | `ls`, `cat`, `docker ps`, `systemctl status` |
-| `mutating` | Runs | `mv`, `cp`, `docker start`, `systemctl restart` |
-| `dangerous` | Requires `allowDangerous: true` | `rm -rf`, `kill -9`, `docker stop` |
-| `blocked` | Always refused | `shutdown`, `reboot`, `rm -rf /`, `mkfs` |
-
-### Policy coverage
-
-| Tools | Policy | Audit |
-|-------|--------|-------|
-| `ssh_service_*`, `ssh_docker_*` | Yes | Yes |
-| `ssh_server_status` | Yes | No |
-| `ssh_exec`, `ssh_shell_*`, `ssh_job_*` | No | No |
-| `ssh_file_*` | No | No |
-
-> [!NOTE]
-> `ssh_exec` and shell tools pass commands directly. Use a restricted account.
-
-### Audit format
-
-```json
-{"timestamp":"...","sessionId":"...","command":"systemctl restart nginx","tier":"mutating","allowed":true,"exitCode":0,"durationMs":412}
-```
-
-### Limitations
-
-- No host key verification: accepts any server key
-- Credentials in memory: passwords/keys kept for session lifetime
-- Timeouts do not cancel remote commands: use jobs for long work
-- Sessions lost on restart
-
-### Recommendations
-
-1. Use a dedicated non-root account with limited sudo
-2. Enable confirmation prompts in your MCP client
-3. Prefer key authentication with passphrase
-4. Keep `allowDangerous` off unless necessary
-5. Review audit logs after agent sessions
+| Area | Behavior |
+| --- | --- |
+| Command policy | Exec, shell input, job start, systemd, Docker, and status commands are classified before execution. Dangerous commands such as `docker stop` require `allowDangerous: true`. Blocked commands are refused. |
+| File operations | File deletion requires `allowDangerous: true`. Overwriting a file requires the OpenSSH atomic rename extension. The replacement is a new file, so ownership or ACLs can differ. |
+| Audit logs | Audited operations write JSON to stderr with command length, classification, and outcome. |
+| Deadlines | A timed-out command triggers a termination request and channel close. SSH servers may ignore signals. Job status reports `killed` after the server reports SIGKILL. |
+| Output | Command, job, and shell buffers retain the first 256 KiB. A shell read clears its buffer. Completed job records are retained for up to an hour, subject to the 64-job limit. |
 
 ## Development
 
 ```sh
-bun install          # install dependencies
-bun run build        # bundle to dist/index.js
-bun run typecheck    # type-check with tsc
-bun run start        # run server
+bun install --frozen-lockfile
+bun run typecheck
+bun run build
+node --test tests/integration.test.mjs
 ```
+
+The integration suite runs the built MCP server against a disposable SSH host and agent. CI runs on Windows and Linux.
 
 ## License
 
