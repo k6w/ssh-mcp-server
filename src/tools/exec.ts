@@ -18,6 +18,7 @@ export const execInputSchema = {
     .number()
     .int()
     .positive()
+    .max(2_147_483_647)
     .optional()
     .default(DEFAULT_EXEC_TIMEOUT_MS)
     .describe("Timeout in milliseconds (default 30000)"),
@@ -31,34 +32,12 @@ export interface ExecToolResult extends ExecResult {
   timedOut: boolean;
 }
 
-/**
- * Run a command on an existing session, failing after `timeout` ms.
- * On timeout the remote command is NOT cancelled: this only stops waiting for it.
- * Any output produced before the timeout is not returned.
- */
-export async function runExecWithTimeout(
+export function runExecWithTimeout(
   sessionId: string,
   command: string,
   timeout: number = DEFAULT_EXEC_TIMEOUT_MS,
 ): Promise<ExecToolResult> {
-  const execPromise = sessionManager.exec(sessionId, command);
-  // Prevent an unhandled rejection if the command fails after we already timed out.
-  execPromise.catch(() => undefined);
-
-  let timer: NodeJS.Timeout | undefined;
-  const timeoutPromise = new Promise<"timeout">((resolve) => {
-    timer = setTimeout(() => resolve("timeout"), timeout);
-  });
-
-  try {
-    const winner = await Promise.race([execPromise, timeoutPromise]);
-    if (winner === "timeout") {
-      return { stdout: "", stderr: "", exitCode: null, timedOut: true };
-    }
-    return { ...winner, timedOut: false };
-  } finally {
-    if (timer !== undefined) clearTimeout(timer);
-  }
+  return sessionManager.execWithDeadline(sessionId, command, timeout);
 }
 
 export function registerExecTools(): void {

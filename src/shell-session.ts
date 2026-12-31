@@ -1,3 +1,4 @@
+import { CommandOutput } from "./command-output.js";
 import { randomUUID } from "node:crypto";
 import { sessionManager } from "./session-manager.js";
 import type { ShellSession } from "./types.js";
@@ -15,12 +16,12 @@ export class ShellManager {
           return;
         }
         const id = randomUUID();
-        const shell: ShellSession = { id, sshSessionId, stream, buffer: "" };
+        const shell: ShellSession = { id, sshSessionId, stream, buffer: new CommandOutput() };
         stream.on("data", (d: Buffer) => {
-          shell.buffer += d.toString("utf8");
+          shell.buffer.append(d);
         });
         stream.stderr.on("data", (d: Buffer) => {
-          shell.buffer += d.toString("utf8");
+          shell.buffer.append(d);
         });
         stream.on("close", () => {
           sessionManager.shellSessions.delete(id);
@@ -54,18 +55,18 @@ export class ShellManager {
   }
 
   /** Return accumulated output and clear the buffer. */
-  readFromShell(shellId: string): string {
+  readFromShell(shellId: string): { output: string; truncated: boolean } {
     const shell = this.getShell(shellId);
-    const out = shell.buffer;
-    shell.buffer = "";
-    return out;
+    const { text: output, truncated } = shell.buffer;
+    shell.buffer = new CommandOutput();
+    return { output, truncated };
   }
 
   closeShell(shellId: string): void {
     const shell = this.getShell(shellId);
     sessionManager.shellSessions.delete(shellId);
     try {
-      shell.stream.end();
+      shell.stream.close();
     } catch {
       // ignore
     }

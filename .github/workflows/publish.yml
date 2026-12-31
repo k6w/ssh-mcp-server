@@ -20,8 +20,10 @@ jobs:
           node-version: '22'
           registry-url: 'https://registry.npmjs.org'
 
-      - run: bun install
+      - run: bun install --frozen-lockfile
+      - run: bun run typecheck
       - run: bun run build
+      - run: node --test tests/integration.test.mjs
       - run: npm publish --access public
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
@@ -42,8 +44,10 @@ jobs:
           registry-url: 'https://npm.pkg.github.com'
           scope: '@k6w'
 
-      - run: bun install
+      - run: bun install --frozen-lockfile
+      - run: bun run typecheck
       - run: bun run build
+      - run: node --test tests/integration.test.mjs
 
       - run: |
           npm pkg set name='@k6w/ssh-mcp-server'

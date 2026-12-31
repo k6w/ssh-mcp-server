@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { logBlocked, startAudit } from "../audit.js";
+import { RiskTier } from "../policy.js";
 import { server } from "../server.js";
 import { DEFAULT_MAX_READ_BYTES, sftpManager } from "../sftp-manager.js";
 
@@ -32,7 +34,7 @@ export function registerSFTPTools(): void {
     {
       sessionId,
       path,
-      maxBytes: z.number().int().positive().optional().default(DEFAULT_MAX_READ_BYTES)
+      maxBytes: z.number().int().positive().max(DEFAULT_MAX_READ_BYTES).optional().default(DEFAULT_MAX_READ_BYTES)
         .describe("Maximum bytes to read (default 1MB)"),
     },
     ({ sessionId, path, maxBytes }) =>
@@ -76,12 +78,23 @@ export function registerSFTPTools(): void {
 
   server.tool(
     "ssh_file_delete",
-    "Delete a remote file.",
-    { sessionId, path },
-    ({ sessionId, path }) =>
+    "Delete a remote file. Requires allowDangerous.",
+    { sessionId, path, allowDangerous: z.boolean().default(false) },
+    ({ sessionId, path, allowDangerous }) =>
       run("ssh_file_delete", async () => {
-        await sftpManager.unlink(sessionId, path);
-        return { deleted: true };
+        if (!allowDangerous) {
+          logBlocked(sessionId, "ssh_file_delete", RiskTier.DANGEROUS);
+          throw new Error("File deletion requires allowDangerous.");
+        }
+        const done = startAudit(sessionId, "ssh_file_delete", RiskTier.DANGEROUS);
+        try {
+          await sftpManager.unlink(sessionId, path);
+          done(0);
+          return { deleted: true };
+        } catch (error) {
+          done(null);
+          throw error;
+        }
       }),
   );
 

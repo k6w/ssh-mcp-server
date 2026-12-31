@@ -1,3 +1,5 @@
+import { isIP } from "node:net";
+
 /**
  * Input validation helpers shared by the SSH tools.
  *
@@ -11,7 +13,6 @@ const MAX_USERNAME_LENGTH = 255;
 
 const HOSTNAME_LABEL = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/;
 const IPV4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
-const IPV6 = /^[0-9A-Fa-f:.]+$/;
 // Letters, digits and a few punctuation characters that appear in real login
 // names (including DOMAIN\user and user@domain forms). Everything else,
 // including whitespace, quotes, shell metacharacters and control characters,
@@ -35,8 +36,7 @@ function isValidIPv4(host: string): boolean {
 }
 
 function isValidIPv6(host: string): boolean {
-  // Structural check only; ssh2 / the OS resolver does the authoritative parse.
-  return host.includes(":") && host.split(":").length >= 3 && IPV6.test(host);
+  return isIP(host) === 6;
 }
 
 function isValidHostname(host: string): boolean {
@@ -65,7 +65,8 @@ export function validateHost(
   if (options.allowLocalhost === false && isLocalhost(h)) return false;
 
   if (h.includes(":") || (h.startsWith("[") && h.endsWith("]"))) {
-    return isValidIPv6(h.replace(/^\[|\]$/g, ""));
+    if (h.startsWith("[") !== h.endsWith("]")) return false;
+    return isValidIPv6(h.startsWith("[") ? h.slice(1, -1) : h);
   }
   if (/^\d+(\.\d+){3}$/.test(h)) return isValidIPv4(h);
   return isValidHostname(h);

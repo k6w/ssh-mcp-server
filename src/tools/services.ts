@@ -117,12 +117,33 @@ export function parseServiceStatus(output: string): Omit<ServiceStatusResult, "o
 
 async function getServiceStatus(sessionId: string, serviceName: string): Promise<ServiceStatusResult> {
   assertServiceName(serviceName);
-  // systemctl status exits non-zero for inactive units; that is a normal answer, not an error.
-  const result = await runAudited(sessionId, `systemctl status ${serviceName} --no-pager`, {
-    maxTier: RiskTier.SAFE,
-  });
-  const output = [result.stdout, result.stderr].filter((s) => s.length > 0).join("\n").trimEnd();
-  return { ...parseServiceStatus(output), output };
+  const result = await runAudited(
+    sessionId,
+    `systemctl show ${serviceName} --no-pager -p LoadState -p ActiveState -p Description -p MainPID -p MemoryCurrent`,
+    { maxTier: RiskTier.SAFE },
+  );
+  const output = result.stdout.trimEnd();
+  const properties = new Map(output.split("\n").flatMap((line): [string, string][] => {
+    const equals = line.indexOf("=");
+    return equals < 0 ? [] : [[line.slice(0, equals), line.slice(equals + 1)]];
+  }));
+  if (properties.get("LoadState") === "not-found") {
+    return { active: false, status: "not-found", description: "", output };
+  }
+  const status = properties.get("ActiveState");
+  if (result.exitCode !== 0 || !status) {
+    throw new Error(result.stderr.trim() || "Could not query service status.");
+  }
+  const pid = Number(properties.get("MainPID"));
+  const memory = properties.get("MemoryCurrent");
+  return {
+    active: status === "active",
+    status,
+    description: properties.get("Description") ?? "",
+    ...(pid > 0 ? { pid } : {}),
+    ...(memory && /^\d+$/.test(memory) ? { memory } : {}),
+    output,
+  };
 }
 
 export async function startService(

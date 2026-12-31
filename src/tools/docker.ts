@@ -315,7 +315,7 @@ export function registerDockerTools(): void {
       detach: z
         .boolean()
         .default(true)
-        .describe("Run in the background with -d (default true). Foreground mode has no timeout and can hang the session."),
+        .describe("Run in the background with -d (default true). Foreground mode uses the command deadline."),
     },
     async ({ sessionId, path, detach }) =>
       handle("ssh_docker_compose_up", () => composeUp(sessionId, path, detach)),

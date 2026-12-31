@@ -1,6 +1,7 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { Client } from "ssh2";
-import type { ConnectConfig } from "ssh2";
+import { CommandOutput } from "./command-output.js";
+import type { ClientChannel, ConnectConfig } from "ssh2";
 import type {
   ExecResult,
   SSHSession,
@@ -23,33 +24,29 @@ export class SessionManager {
 
   /** Open a connection and return its session ID. */
   connect(config: SSHSessionConfig): Promise<string> {
+    const { host, port, username, hostKeyFingerprint, agent, privateKey, passphrase } = config;
     return new Promise<string>((resolve, reject) => {
       const client = new Client();
       const id = randomUUID();
       let settled = false;
 
+      let hostKeyRejected = false;
       const connectConfig: ConnectConfig = {
-        host: config.host,
-        port: config.port,
-        username: config.username,
+        host,
+        port,
+        username,
+        agent,
+        privateKey,
+        passphrase,
         keepaliveInterval: 30000,
         keepaliveCountMax: 3,
         readyTimeout: READY_TIMEOUT_MS,
+        hostVerifier: (key: Buffer) => {
+          const fingerprint = createHash("sha256").update(key).digest("base64").replace(/=+$/, "");
+          hostKeyRejected = `SHA256:${fingerprint}` !== hostKeyFingerprint;
+          return !hostKeyRejected;
+        },
       };
-      if (config.password !== undefined) connectConfig.password = config.password;
-      if (config.privateKey !== undefined) {
-        connectConfig.privateKey = config.privateKey;
-        if (config.passphrase !== undefined) connectConfig.passphrase = config.passphrase;
-      }
-      if (config.password === undefined && config.privateKey === undefined) {
-        // Fall back to the local SSH agent.
-        const agent = process.env.SSH_AUTH_SOCK ?? (process.platform === "win32" ? "pageant" : undefined);
-        if (!agent) {
-          reject(new Error("No password, privateKey, or SSH agent available for authentication"));
-          return;
-        }
-        connectConfig.agent = agent;
-      }
 
       client.on("ready", () => {
         if (settled) return;
@@ -57,7 +54,8 @@ export class SessionManager {
         const now = new Date();
         this.sessions.set(id, {
           id,
-          config,
+          host,
+          username,
           client,
           connectedAt: now,
           lastUsedAt: now,
@@ -65,11 +63,13 @@ export class SessionManager {
         resolve(id);
       });
 
-      client.on("error", (err) => {
+      client.on("error", () => {
         if (!settled) {
           settled = true;
           client.end();
-          reject(new Error(`SSH connection to ${config.host}:${config.port} failed: ${err.message}`));
+          reject(new Error(hostKeyRejected
+            ? "SSH host key does not match the configured fingerprint."
+            : "SSH connection failed. Check host reachability and the configured SSH identity."));
           return;
         }
         // Post-connect error: drop the session (a 'close' event usually follows).
@@ -79,16 +79,16 @@ export class SessionManager {
       client.on("close", () => {
         if (!settled) {
           settled = true;
-          reject(new Error(`SSH connection to ${config.host}:${config.port} closed before ready`));
+          reject(new Error(`SSH connection to ${host}:${port} closed before ready`));
         }
         this.cleanup(id);
       });
 
       try {
         client.connect(connectConfig);
-      } catch (err) {
+      } catch {
         settled = true;
-        reject(err instanceof Error ? err : new Error(String(err)));
+        reject(new Error("Cannot initialize SSH authentication. Check the configured SSH identity."));
       }
     });
   }
@@ -110,41 +110,72 @@ export class SessionManager {
   listSessions(): SessionSummary[] {
     return [...this.sessions.values()].map((s) => ({
       id: s.id,
-      host: s.config.host,
-      username: s.config.username,
+      host: s.host,
+      username: s.username,
       connectedAt: s.connectedAt,
     }));
   }
 
-  exec(sessionId: string, command: string): Promise<ExecResult> {
+  async exec(sessionId: string, command: string, timeout = 30000): Promise<ExecResult> {
+    const result = await this.execWithDeadline(sessionId, command, timeout);
+    if (result.timedOut) throw new Error(`Command timed out after ${timeout}ms; remote termination is unconfirmed.`);
+    return result;
+  }
+
+  execWithDeadline(sessionId: string, command: string, timeout: number): Promise<ExecResult & { timedOut: boolean }> {
     const session = this.getSession(sessionId);
     if (!session) return Promise.reject(new Error(`Session not found: ${sessionId}`));
 
-    return new Promise<ExecResult>((resolve, reject) => {
-      session.client.exec(command, (err, stream) => {
-        if (err) {
-          reject(err);
-          return;
-        }
-        let stdout = "";
-        let stderr = "";
-        let exitCode: number | null = null;
-        stream.on("exit", (code: number | null) => {
-          exitCode = code;
-        });
-        stream.on("data", (d: Buffer) => {
-          stdout += d.toString("utf8");
-        });
-        stream.stderr.on("data", (d: Buffer) => {
-          stderr += d.toString("utf8");
-        });
-        stream.on("error", reject);
-        stream.on("close", (code?: number | null) => {
-          if (exitCode === null && typeof code === "number") exitCode = code;
-          session.lastUsedAt = new Date();
-          resolve({ stdout, stderr, exitCode });
-        });
+    return new Promise((resolve, reject) => {
+      const stdout = new CommandOutput();
+      const stderr = new CommandOutput();
+      let channel: ClientChannel | undefined;
+      let timedOut = false;
+      let exitCode: number | null = null;
+      const result = () => ({
+        stdout: stdout.text, stderr: stderr.text, exitCode, timedOut,
+        truncated: stdout.truncated || stderr.truncated,
       });
+      const stop = (stream: ClientChannel) => {
+        stream.on("error", () => {});
+        try { stream.signal("KILL"); } catch { /* Signal delivery is best effort. */ }
+        try { stream.close(); } catch { /* Channel may already be closed. */ }
+      };
+      const timer = setTimeout(() => {
+        timedOut = true;
+        if (channel) stop(channel);
+        resolve(result());
+      }, timeout);
+
+      try {
+        session.client.exec(command, (err, stream) => {
+          if (err) {
+            clearTimeout(timer);
+            reject(err);
+            return;
+          }
+          if (timedOut) {
+            stop(stream);
+            return;
+          }
+          channel = stream;
+          stream.on("data", (data: Buffer) => stdout.append(data));
+          stream.stderr.on("data", (data: Buffer) => stderr.append(data));
+          stream.on("exit", (code: number | null) => { exitCode = code; });
+          stream.on("error", (error: Error) => {
+            clearTimeout(timer);
+            reject(error);
+          });
+          stream.on("close", () => {
+            clearTimeout(timer);
+            session.lastUsedAt = new Date();
+            resolve(result());
+          });
+        });
+      } catch (error) {
+        clearTimeout(timer);
+        reject(error);
+      }
     });
   }
 
@@ -153,7 +184,7 @@ export class SessionManager {
     for (const [shellId, shell] of this.shellSessions) {
       if (shell.sshSessionId === sessionId) {
         try {
-          shell.stream.end();
+          shell.stream.close();
         } catch {
           // ignore
         }

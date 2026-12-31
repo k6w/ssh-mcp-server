@@ -1,3 +1,4 @@
+import { CommandOutput } from "./command-output.js";
 import { randomUUID } from "node:crypto";
 import type { ClientChannel } from "ssh2";
 import { sessionManager } from "./session-manager.js";
@@ -7,8 +8,10 @@ export interface Job {
   sessionId: string;
   command: string;
   status: "running" | "completed" | "failed" | "killed";
-  stdout: string;
-  stderr: string;
+  stdout: CommandOutput;
+  stderr: CommandOutput;
+  cancelRequested: boolean;
+  exitSignal?: string;
   exitCode: number | null;
   startedAt: Date;
   completedAt?: Date;
@@ -16,6 +19,7 @@ export interface Job {
 }
 
 export class JobManager {
+  private openings = 0;
   private jobs = new Map<string, Job>();
 
   /** Start a command in the background and return the job ID. */
@@ -23,6 +27,13 @@ export class JobManager {
     const session = sessionManager.getSession(sessionId);
     if (!session) return Promise.reject(new Error(`Session not found: ${sessionId}`));
 
+    this.prune();
+    if (this.jobs.size + this.openings >= 64) {
+      const oldest = [...this.jobs.values()].find((job) => job.completedAt);
+      if (!oldest) return Promise.reject(new Error("Too many active jobs"));
+      this.jobs.delete(oldest.id);
+    }
+    this.openings++;
     return new Promise<string>((resolve, reject) => {
       session.client.exec(command, (err, stream) => {
         if (err) {
@@ -34,8 +45,9 @@ export class JobManager {
           sessionId,
           command,
           status: "running",
-          stdout: "",
-          stderr: "",
+          stdout: new CommandOutput(),
+          stderr: new CommandOutput(),
+          cancelRequested: false,
           exitCode: null,
           startedAt: new Date(),
           stream,
@@ -49,65 +61,65 @@ export class JobManager {
           delete job.stream;
         };
 
-        stream.on("exit", (code: number | null) => {
+        stream.on("exit", (code: number | null, signal?: string) => {
+          job.exitSignal = signal;
           if (typeof code === "number") job.exitCode = code;
         });
         stream.on("data", (d: Buffer) => {
-          job.stdout += d.toString("utf8");
+          job.stdout.append(d);
         });
         stream.stderr.on("data", (d: Buffer) => {
-          job.stderr += d.toString("utf8");
+          job.stderr.append(d);
         });
         stream.on("error", (e: Error) => {
-          job.stderr += `\n[stream error] ${e.message}`;
+          job.stderr.append(Buffer.from(`\n[stream error] ${e.message}`));
           finish("failed");
         });
         stream.on("close", (code?: number | null) => {
           if (job.exitCode === null && typeof code === "number") job.exitCode = code;
-          finish(job.exitCode === 0 ? "completed" : "failed");
+          if (job.cancelRequested && job.exitSignal === "SIGKILL") finish("killed");
+          else finish(job.exitCode === 0 ? "completed" : "failed");
         });
 
         resolve(job.id);
       });
-    });
+    }).finally(() => { this.openings--; });
+  }
+
+  private prune(): void {
+    const cutoff = Date.now() - 60 * 60 * 1000;
+    for (const [id, job] of this.jobs) {
+      if (job.completedAt && job.completedAt.getTime() < cutoff) this.jobs.delete(id);
+    }
   }
 
   getJob(jobId: string): Job | undefined {
+    this.prune();
     return this.jobs.get(jobId);
   }
 
   listJobs(sessionId?: string): Job[] {
+    this.prune();
     const all = [...this.jobs.values()];
     return sessionId === undefined ? all : all.filter((j) => j.sessionId === sessionId);
   }
 
-  readOutput(jobId: string): { stdout: string; stderr: string; complete: boolean } {
-    const job = this.jobs.get(jobId);
+  readOutput(jobId: string): { stdout: string; stderr: string; complete: boolean; truncated: boolean } {
+    const job = this.getJob(jobId);
     if (!job) throw new Error(`Job not found: ${jobId}`);
-    return { stdout: job.stdout, stderr: job.stderr, complete: job.status !== "running" };
+    return {
+      stdout: job.stdout.text, stderr: job.stderr.text, complete: job.status !== "running",
+      truncated: job.stdout.truncated || job.stderr.truncated,
+    };
   }
 
   async killJob(jobId: string): Promise<void> {
-    const job = this.jobs.get(jobId);
+    const job = this.getJob(jobId);
     if (!job) throw new Error(`Job not found: ${jobId}`);
     if (job.status !== "running") throw new Error(`Job is not running (status: ${job.status})`);
-    const stream = job.stream;
-    // Mark killed first so the close handler doesn't overwrite the status.
-    job.status = "killed";
-    job.completedAt = new Date();
-    delete job.stream;
-    if (stream) {
-      try {
-        stream.signal("KILL");
-      } catch {
-        // server may not support signals; fall through to closing the channel
-      }
-      try {
-        stream.close();
-      } catch {
-        // ignore
-      }
-    }
+    if (!job.stream) throw new Error("Job channel is unavailable");
+    job.stream.signal("KILL");
+    job.cancelRequested = true;
   }
 }
 

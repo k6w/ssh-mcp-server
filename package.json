@@ -19,7 +19,7 @@
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.0.0",
     "ssh2": "^1.15.0",
-    "zod": "^3.23.0"
+    "zod": "^4.6.6"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
@@ -45,5 +45,9 @@
   "author": "",
   "engines": {
     "node": ">=18.0.0"
+  },
+  "overrides": {
+    "hono": "^4.13.26",
+    "zod": "^4.6.6"
   }
 }

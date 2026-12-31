@@ -107,7 +107,9 @@ export function registerJobTools(): void {
         exitCode: job.exitCode,
         startedAt: job.startedAt.toISOString(),
         completedAt: job.completedAt?.toISOString() ?? null,
-        outputLength: job.stdout.length + job.stderr.length,
+        outputLength: job.stdout.text.length + job.stderr.text.length,
+        cancelRequested: job.cancelRequested,
+        exitSignal: job.exitSignal ?? null,
       });
     },
   );
@@ -140,12 +142,12 @@ export function registerJobTools(): void {
 
   server.tool(
     "ssh_job_kill",
-    "Kill a running background job.",
+    "Request termination of a running job. Check job status for confirmation.",
     { jobId: z.string().min(1).describe("Job ID from ssh_job_start") },
     async ({ jobId }) => {
       try {
         await jobManager.killJob(jobId);
-        return ok({ killed: true });
+        return ok({ cancelRequested: true });
       } catch (err) {
         return fail("ssh_job_kill", err);
       }

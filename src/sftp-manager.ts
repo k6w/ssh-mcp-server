@@ -1,4 +1,9 @@
-import type { SFTPWrapper, Stats } from "ssh2";
+import { randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { Readable } from "node:stream";
+import { posix } from "node:path";
+import { pipeline } from "node:stream/promises";
+import type { SFTPWrapper, Stats, WriteStreamOptions } from "ssh2";
 import { sessionManager } from "./session-manager.js";
 
 export const DEFAULT_MAX_READ_BYTES = 1024 * 1024;
@@ -91,26 +96,7 @@ export class SFTPManager {
     return (await this.readFileDetailed(sessionId, remotePath, maxBytes)).content;
   }
 
-  private async writeBuffer(sftp: SFTPWrapper, remotePath: string, data: Buffer): Promise<void> {
-    await new Promise<void>((resolve, reject) => {
-      const ws = sftp.createWriteStream(remotePath);
-      ws.on("error", (e: unknown) => reject(toError(e)));
-      ws.on("close", () => resolve());
-      ws.end(data);
-    });
-  }
-
-  private async readBuffer(sftp: SFTPWrapper, remotePath: string): Promise<Buffer> {
-    return new Promise<Buffer>((resolve, reject) => {
-      const chunks: Buffer[] = [];
-      const rs = sftp.createReadStream(remotePath);
-      rs.on("data", (c: Buffer) => chunks.push(c));
-      rs.on("error", (e: unknown) => reject(toError(e)));
-      rs.on("end", () => resolve(Buffer.concat(chunks)));
-    });
-  }
-
-  /** Write a file. If it already exists and `backup` is true, copy it to `<path>.bak.<timestamp>` first. */
+  /** Stage changes beside the destination so a failed upload leaves the original intact. */
   async writeFile(
     sessionId: string,
     remotePath: string,
@@ -118,17 +104,52 @@ export class SFTPManager {
     backup = true,
   ): Promise<{ backupPath?: string }> {
     const sftp = await this.getSFTP(sessionId);
+    const original = await new Promise<Stats | undefined>((resolve, reject) => {
+      sftp.lstat(remotePath, (error, stats) => {
+        if (!error) resolve(stats);
+        else if ((error as { code?: number }).code === 2) resolve(undefined);
+        else reject(error);
+      });
+    });
+    if (original && !original.isFile()) throw new Error("Destination must be a regular file.");
+
+    const id = randomUUID();
+    const directory = posix.dirname(remotePath);
+    const temporary = `${directory.endsWith("/") ? directory : directory + "/"}.ssh-mcp-${id}.tmp`;
+    const options: WriteStreamOptions = { flags: "wx", mode: original ? original.mode & 0o777 : 0o600 };
+    const upload = async (path: string, input: Readable) => {
+      const output = sftp.createWriteStream(path, options);
+      await Promise.all([once(output, "close"), pipeline(input, output)]);
+    };
+    const rename = (source: string, destination: string, replace: boolean) => new Promise<void>((resolve, reject) => {
+      const done = (error?: Error | null) => error ? reject(error) : resolve();
+      if (replace) sftp.ext_openssh_rename(source, destination, done);
+      else sftp.rename(source, destination, done);
+    });
+    const cleanup = (path: string) => new Promise<void>((resolve) => {
+      sftp.unlink(path, () => resolve());
+    }).catch(() => undefined);
+
     let backupPath: string | undefined;
-
-    if (backup && (await this.exists(sessionId, remotePath))) {
-      const st = await this.stats(sessionId, remotePath);
-      if (st.isDirectory()) throw new Error(`Is a directory: ${remotePath}`);
-      backupPath = `${remotePath}.bak.${new Date().toISOString().replace(/[:.]/g, "-")}`;
-      await this.writeBuffer(sftp, backupPath, await this.readBuffer(sftp, remotePath));
+    try {
+      await upload(temporary, Readable.from([Buffer.from(content, "utf8")]));
+      if (backup && original) {
+        const stagedBackup = `${temporary}.bak`;
+        try {
+          await upload(stagedBackup, sftp.createReadStream(remotePath));
+          backupPath = `${remotePath}.bak.${id}`;
+          await rename(stagedBackup, backupPath, false);
+        } catch (error) {
+          await cleanup(stagedBackup);
+          throw error;
+        }
+      }
+      await rename(temporary, remotePath, original !== undefined);
+    } catch (error) {
+      await cleanup(temporary);
+      throw error;
     }
-
-    await this.writeBuffer(sftp, remotePath, Buffer.from(content, "utf8"));
-    return backupPath !== undefined ? { backupPath } : {};
+    return backupPath ? { backupPath } : {};
   }
 
   async listDir(sessionId: string, remotePath: string): Promise<DirEntry[]> {

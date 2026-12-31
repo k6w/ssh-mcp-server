@@ -15,7 +15,7 @@ export function logAudit(entry: AuditEntry): void {
   const line = JSON.stringify({
     timestamp: entry.timestamp.toISOString(),
     sessionId: entry.sessionId,
-    command: entry.command,
+    commandBytes: Buffer.byteLength(entry.command),
     tier: entry.tier,
     allowed: entry.allowed,
     exitCode: entry.exitCode ?? null,

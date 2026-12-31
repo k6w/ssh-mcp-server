@@ -42,18 +42,7 @@ async function runStatusCommand(sessionId: string, command: string): Promise<Exe
   if (!verdict.allowed) {
     throw new Error(`policy rejected status command "${command}": ${verdict.reason ?? verdict.tier}`);
   }
-  let timer: NodeJS.Timeout | undefined;
-  const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(
-      () => reject(new Error(`timed out after ${STATUS_COMMAND_TIMEOUT_MS}ms`)),
-      STATUS_COMMAND_TIMEOUT_MS,
-    );
-  });
-  try {
-    return await Promise.race([sessionManager.exec(sessionId, command), timeout]);
-  } finally {
-    if (timer !== undefined) clearTimeout(timer);
-  }
+  return sessionManager.exec(sessionId, command, STATUS_COMMAND_TIMEOUT_MS);
 }
 
 function lines(text: string): string[] {

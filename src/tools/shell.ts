@@ -71,7 +71,7 @@ export function registerShellTools(): void {
     },
     async ({ shellId }) => {
       try {
-        return ok({ output: shellManager.readFromShell(shellId) });
+        return ok(shellManager.readFromShell(shellId));
       } catch (e) {
         return fail(e);
       }

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { server } from "../server.js";
 import { sessionManager } from "../session-manager.js";
-import { validateHost, validateUsername } from "../validation.js";
+import { loadProfile, profileName } from "../profiles.js";
 
 /** Text content result for MCP tool responses. */
 function textResult(data: unknown) {
@@ -24,26 +24,9 @@ const nonBlank = (label: string) =>
     .min(1, `${label} must not be empty`)
     .refine((s) => s.trim().length > 0, `${label} must not be blank`);
 
-/** Raw shape for ssh_connect (MCP tools take a raw Zod shape). */
-export const connectInputShape = {
-  host: nonBlank("host").refine(
-    (h) => validateHost(h),
-    "host is not a valid hostname or IP address",
-  ),
-  port: z
-    .number()
-    .int("port must be an integer")
-    .min(1, "port must be between 1 and 65535")
-    .max(65535, "port must be between 1 and 65535")
-    .default(22),
-  username: nonBlank("username").refine(
-    (u) => validateUsername(u),
-    "username contains invalid characters",
-  ),
-  password: z.string().optional(),
-  privateKey: z.string().optional(),
-  passphrase: z.string().optional(),
-};
+const connectInput = z.object({
+  profile: profileName.describe("Name of a locally configured SSH profile"),
+}).strict();
 
 /** Raw shape for ssh_disconnect. */
 export const disconnectInputShape = {
@@ -59,27 +42,18 @@ export function registerConnectTools(): void {
   if (registered) return;
   registered = true;
 
-  server.tool(
+  server.registerTool(
     "ssh_connect",
-    "Open an SSH connection. Authenticates with password, privateKey (inline PEM or file contents), or the local SSH agent when neither is given. Returns a sessionId for use with other ssh_* tools.",
-    connectInputShape,
-    async (args) => {
-      const { host, port, username, password, privateKey, passphrase } = args;
+    {
+      description: "Open an SSH connection using a locally configured profile. Returns a sessionId.",
+      inputSchema: connectInput,
+    },
+    async ({ profile }) => {
       try {
-        const sessionId = await sessionManager.connect({
-          host,
-          port,
-          username,
-          password,
-          privateKey,
-          passphrase,
-        });
-        return textResult({
-          sessionId,
-          message: `Connected to ${host}:${port}`,
-        });
+        const sessionId = await sessionManager.connect(await loadProfile(profile));
+        return textResult({ sessionId, message: `Connected using profile ${profile}` });
       } catch (err) {
-        return errorResult(err instanceof Error ? err.message : String(err));
+        return errorResult(err instanceof Error ? err.message : "SSH connection failed.");
       }
     },
   );
