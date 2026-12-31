@@ -16,9 +16,18 @@ Run commands, open interactive shells, transfer files, and manage systemd servic
 
 ## Quick start
 
-### 1. Build the server
+### 1. Install the server
 
-Use Node.js 22 and [Bun](https://bun.sh). The profile setup below applies to this source build.
+Use Node.js 22. Install the published package globally or launch it with `npx` from your MCP client.
+
+```sh
+npm install -g @regele/ssh-mcp-server
+```
+
+<details>
+<summary>Build from source</summary>
+
+Install [Bun](https://bun.sh) and build the CLI.
 
 ```sh
 git clone https://github.com/k6w/ssh-mcp-server.git
@@ -27,7 +36,7 @@ bun install --frozen-lockfile
 bun run build
 ```
 
-The published package is available as [`@regele/ssh-mcp-server`](https://www.npmjs.com/package/@regele/ssh-mcp-server).
+</details>
 
 ### 2. Configure a host
 
@@ -47,20 +56,20 @@ Replace the example host, username, and fingerprint with your own values. Get th
 
 ### 3. Add it to your MCP client
 
-Use the absolute path to the built file.
+Use `npx` to launch the published package.
 
 ```json
 {
   "mcpServers": {
     "ssh": {
-      "command": "node",
-      "args": ["/absolute/path/to/ssh-mcp-server/dist/index.js"]
+      "command": "npx",
+      "args": ["-y", "@regele/ssh-mcp-server"]
     }
   }
 }
 ```
 
-For Claude Code, run `claude mcp add ssh -- node /absolute/path/to/ssh-mcp-server/dist/index.js`. Set `SSH_MCP_PROFILES` in the MCP server environment to use a different profile file.
+For Claude Code, run `claude mcp add ssh -- npx -y @regele/ssh-mcp-server`. For a source build, use `node` as the command and pass the absolute path to `dist/index.js`. Set `SSH_MCP_PROFILES` in the MCP server environment to use a different profile file.
 
 Call `ssh_connect` with `{"profile":"staging"}` and use the returned `sessionId` for operations such as `ssh_server_status`. Existing callers using inline connection arguments need to pass a profile name.
 
